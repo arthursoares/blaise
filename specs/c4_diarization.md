@@ -89,9 +89,9 @@ struct SpeakerResolution { let assignments: [String: String]; let unresolved: [S
 3. Diarizer provisioning/repair decision-logic unit tests over filesystem fixtures (C3 pattern).
 4. No regression: full suite green.
 
-## Open question (recorded in the internal open-questions log)
+## Measuring accuracy
 
-seg_b true speaker count (streaming mode found 2, offline 3): no ground truth exists without listening; resolved at C7's sample evaluation by transcript-coherence judgment + the LLM mapping's plausibility, documented in the regression artifact.
+`DiarizationEvalTests` scores the shipping diarizer against recordings whose true speakers are known: diarization error rate on a 10 ms grid, no collar, overlapped speech scored, split into missed speech, false alarm and confusion (speech credited to the wrong person — the part users see as a wrong name). The scorer's own tests always run; the benchmark is opt-in (`BLAISE_DIARIZATION_EVAL=1`) because it needs the real models. By default it reads the ICSI clip, which has three speakers per the corpus's own annotations; `scripts/diarization_corpus.py` builds a larger set (three AMI meetings plus a one-speaker track cut from each) for `BLAISE_DIARIZATION_CORPUS`. A change to the diarizer, its configuration or its version reports these numbers before and after.
 
 ## Out of scope
 
