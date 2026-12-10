@@ -346,6 +346,26 @@ public actor FluidAudioDiarizer: Diarizing {
             namespacePrefix: "S").output
     }
 
+    /// A voice needs about a second of speech to be told apart. Inside a
+    /// conversation the turns around a short one help place it; a lone "yeah" has
+    /// nothing, and its label was right only 60% of the time on reference
+    /// recordings. Drops turns under `identifiableSeconds` with no full-length turn
+    /// within the merge's reach, so their words stay unattributed instead of
+    /// putting a possible "yes" in the wrong mouth.
+    static let identifiableSeconds = 1.0
+    static func withoutIsolatedShortTurns(
+        _ turns: [(label: String, start: Double, end: Double)]
+    ) -> [(label: String, start: Double, end: Double)] {
+        let full = turns.filter { $0.end - $0.start >= identifiableSeconds }
+        return turns.filter { turn in
+            turn.end - turn.start >= identifiableSeconds
+                || full.contains {
+                    $0.start - turn.end <= SpeakerMerger.nearestReachSeconds
+                        && turn.start - $0.end <= SpeakerMerger.nearestReachSeconds
+                }
+        }
+    }
+
     static func normalizedResult(
         _ raw: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)],
         centroids: [String: [Float]],
@@ -363,6 +383,7 @@ public actor FluidAudioDiarizer: Diarizing {
             if end <= segment.startSeconds { continue }
             clamped.append((segment.speakerLabel, segment.startSeconds, end))
         }
+        clamped = withoutIsolatedShortTurns(clamped)
         var labelMap: [String: String] = [:]
         var segments: [DiarizedSegment] = []
         for segment in clamped {

@@ -176,6 +176,22 @@ private func plantModelFixture(parent: URL) throws {
         #expect(output.segments.allSatisfy { $0.endSeconds > $0.startSeconds })
     }
 
+    /// A lone "yeah" is too little to tell whose it is; the same "yeah" inside a
+    /// conversation is kept.
+    @Test func shortTurnIsKeptOnlyNearAFullLengthOne() {
+        func kept(_ turns: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)])
+            -> [Double]
+        {
+            FluidAudioDiarizer.normalizedOutput(turns, audioDuration: 100)
+                .segments.map(\.startSeconds)
+        }
+        #expect(kept([("a", 0, 5), ("b", 6.9, 7.4), ("b", 9.5, 10)]) == [0, 6.9])
+        #expect(kept([("b", 2.6, 3.1), ("a", 5, 10)]) == [2.6, 5])
+        #expect(kept([("b", 6, 6.4), ("a", 2, 20)]) == [2, 6])  // inside it
+        #expect(kept([("a", 0, 0.9), ("b", 1, 1.9)]) == [])
+        #expect(kept([("a", 50, 51)]) == [50])
+    }
+
     @Test func normalizedOutputAssignsLabelsInFirstAppearanceOrder() {
         // Native labels (any spelling) → "S<n>" by first appearance over the
         // time-sorted, post-drop list.
