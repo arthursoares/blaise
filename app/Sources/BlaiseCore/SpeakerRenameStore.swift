@@ -168,19 +168,25 @@ public enum SpeakerRenameStore {
         // namespaces, so a fresh artifact carrying a wrong-prefix label at that
         // instant leaves the row unmapped (and therefore stale), never re-keyed
         // onto the other track's cluster.
+        //
+        // People talk over each other, so several clusters may contain it. The
+        // anchor is the middle of the renamed voice's LONGEST turn: the long
+        // turn there is that voice, a short one is somebody's "mm-hmm" across
+        // it. Without a clearly longer turn (2×) it is undecidable → no map.
         func containingLabel(_ anchorMs: Int64) -> String? {
             let t = Double(anchorMs) / 1000.0
-            let hits = Set(
-                fresh.segments
-                    .filter {
-                        $0.startSeconds <= t && t <= $0.endSeconds
-                            && DiarizationLabel.isIndexed(
-                                $0.speakerLabel, prefix: namespacePrefix)
-                    }
-                    .map(\.speakerLabel))
-            // A single containing cluster only (overlapping segments of one
-            // cluster are fine; two distinct clusters = ambiguous → no map).
-            return hits.count == 1 ? hits.first : nil
+            var longest: [String: Double] = [:]
+            for segment in fresh.segments
+            where segment.startSeconds <= t && t <= segment.endSeconds
+                && DiarizationLabel.isIndexed(segment.speakerLabel, prefix: namespacePrefix)
+            {
+                longest[segment.speakerLabel] = max(
+                    longest[segment.speakerLabel] ?? 0, segment.endSeconds - segment.startSeconds)
+            }
+            let ranked = longest.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            guard let top = ranked.first else { return nil }
+            if ranked.count > 1, top.value < 2 * ranked[1].value { return nil }
+            return top.key
         }
 
         var targets: [(row: SpeakerRename, newLabel: String?)] = []

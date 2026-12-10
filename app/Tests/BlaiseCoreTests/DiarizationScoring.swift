@@ -77,7 +77,7 @@ enum DiarizationScorer {
 
     /// One-to-one hypothesis→reference mapping with the greatest shared time
     /// (exact, by dynamic programming over the set of used reference speakers).
-    private static func bestMapping(_ overlap: [[Int]], referenceCount: Int) -> [Int?] {
+    static func bestMapping(_ overlap: [[Int]], referenceCount: Int) -> [Int?] {
         precondition(referenceCount <= 16, "mapping is exponential in reference speakers")
         var best: [Int: (score: Int, mapping: [Int?])] = [0: (0, [])]
         for row in overlap {

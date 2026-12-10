@@ -36,6 +36,8 @@ Everything in this `fixtures/icsi_sample/` directory is licensed under
   the corpus's own human segment annotations (`Segments/Bmr001.*.segs.xml` in
   `ICSI_core_NXT.zip`), converted to RTTM and cut at 300 s. The speaker ids are
   the corpus's anonymous participant codes.
+- `Bmr001_excerpt_5min.words` — who says each word and when, for the same five
+  minutes, from the corpus's human word annotations (`Words/Bmr001.*.words.xml`).
 - The committed ASR / diarization / transcript JSON fixtures derived from it
   (`raw_asr.json`, `diarization.json`, `transcript_intermediate_pinned.json`,
   `transcript_pinned.json`, `pin_manifest.json`) — machine-generated

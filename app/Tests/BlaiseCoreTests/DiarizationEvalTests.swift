@@ -9,6 +9,9 @@ import Testing
 //   BLAISE_DIARIZATION_EVAL=1     run the benchmark
 //   BLAISE_DIARIZATION_CORPUS=…   directory of <name>.wav (16 kHz mono) +
 //                                 <name>.rttm pairs; default: the ICSI clip.
+//                                 With <name>.words too, Parakeet transcribes
+//                                 the recording and every word is checked for
+//                                 who said it.
 //                                 scripts/diarization_corpus.py builds one
 //   BLAISE_DIARIZATION_MODELS=…   model cache parent directory
 //   BLAISE_DIARIZATION_OUT=…      also write the results as JSON
@@ -82,10 +85,76 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
     }
 }
 
+@Suite struct WordAttributionScorerTests {
+    private let reference = [
+        ReferenceWord(speaker: "ana", start: 0, end: 0.4, text: "Good"),
+        ReferenceWord(speaker: "ana", start: 0.5, end: 0.9, text: "morning,"),
+        ReferenceWord(speaker: "bo", start: 1, end: 1.4, text: "Hi"),
+        ReferenceWord(speaker: "bo", start: 1.5, end: 1.9, text: "there"),
+    ]
+    private func asr(_ words: [(String, Double)], text: String? = nil) -> [ASRSegment] {
+        [ASRSegment(
+            startSeconds: 0, endSeconds: 10, text: text ?? words.map(\.0).joined(separator: " "),
+            words: words.map { ASRWord(word: $0.0, startSeconds: $0.1, endSeconds: $0.1 + 0.4) })]
+    }
+    private func turns(_ rows: [(String, String)]) -> [TranscriptSegment] {
+        rows.enumerated().map { index, row in
+            TranscriptSegment(
+                meetingID: "m", ord: index, startSeconds: Double(index),
+                endSeconds: Double(index) + 1, speakerLabel: row.0, text: row.1)
+        }
+    }
+    private let spoken = [("good", 0.0), ("morning", 0.5), ("hi", 1.0), ("there", 1.5)]
+
+    @Test func creditsEachWordToItsSpeakerWhateverTheLabels() throws {
+        let score = try WordAttributionScorer.score(
+            asr: asr(spoken), transcript: turns([("S1", "good morning"), ("S0", "hi there")]),
+            reference: reference)
+        #expect(score == WordAttributionScore(
+            scoredWords: 4, correct: 4, wrong: 0, unattributed: 0))
+    }
+
+    @Test func separatesWrongFromUnattributed() throws {
+        let score = try WordAttributionScorer.score(
+            asr: asr(spoken),
+            transcript: turns([
+                ("S0", "good morning hi"), (TranscriptSegment.unattributed, "there"),
+            ]),
+            reference: reference)
+        #expect(score == WordAttributionScore(
+            scoredWords: 4, correct: 2, wrong: 1, unattributed: 1))
+    }
+
+    @Test func skipsMisheardDistantAndUntimedWords() throws {
+        let heard = [("good", 0.0), ("mourning", 0.5), ("hi", 7.0), ("there", 1.5)]
+        let score = try WordAttributionScorer.score(
+            asr: asr(heard, text: "good mourning untimed hi there"),
+            transcript: turns([("S0", "good mourning hi"), ("S1", "there")]),
+            reference: reference)
+        #expect(score.scoredWords == 2)
+        #expect(score.correct == 2)
+    }
+
+    @Test func rejectsATranscriptOfSomethingElse() {
+        #expect(throws: (any Error).self) {
+            try WordAttributionScorer.score(
+                asr: asr(spoken), transcript: turns([("S0", "entirely different")]),
+                reference: reference)
+        }
+    }
+
+    @Test func parsesReferenceLines() throws {
+        #expect(try ReferenceWord.parse("ana 0 0.4 Good\n") == [reference[0]])
+        #expect(throws: (any Error).self) { try ReferenceWord.parse("ana Good") }
+    }
+}
+
 @Suite(.serialized) struct DiarizationEvalTests {
     private struct Row: Codable {
         var recording: String
         var score: DiarizationScore
+        /// Present when the corpus has reference words for the recording.
+        var words: WordAttributionScore?
         var seconds: Double
         /// The same input scored identically on a second run.
         var repeatable: Bool
@@ -112,7 +181,8 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         try #require(!recordings.isEmpty, "no <name>.wav + <name>.rttm pairs in \(corpus.path)")
 
-        let diarizer = try await makeDiarizer(modelsParent: environment["BLAISE_DIARIZATION_MODELS"])
+        let (diarizer, parakeet) = try await makeEngines(
+            modelsParent: environment["BLAISE_DIARIZATION_MODELS"])
         try await diarizer.prepare()
 
         var rows: [Row] = []
@@ -129,16 +199,31 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
             let second = try await diarizer.diarize(audioURL: wav)
             let score = DiarizationScorer.score(
                 reference: reference, hypothesis: first.segments, duration: duration)
+            let spoken = wav.deletingPathExtension().appendingPathExtension("words")
+            var words: WordAttributionScore?
+            if FileManager.default.fileExists(atPath: spoken.path) {
+                let asr = try await parakeet.transcribe(ASRRequest(audioURL: wav)).segments
+                words = try WordAttributionScorer.score(
+                    asr: asr,
+                    transcript: SpeakerMerger.merge(
+                        asr: asr, diarization: first.segments, meetingID: name).segments,
+                    reference: ReferenceWord.parse(String(contentsOf: spoken, encoding: .utf8)))
+            }
             rows.append(
                 Row(
-                    recording: name, score: score, seconds: seconds, repeatable: first == second))
+                    recording: name, score: score, words: words, seconds: seconds,
+                    repeatable: first == second))
             func percent(_ value: Double) -> String { String(format: "%5.1f%%", value * 100) }
             print(
                 "[diarization-eval] \(name)"
                     + " DER=\(percent(score.der)) confusion=\(percent(score.confusion))"
                     + " miss=\(percent(score.missed)) fa=\(percent(score.falseAlarm))"
                     + " speakers=\(score.hypothesisSpeakers)/\(score.referenceSpeakers)"
-                    + " repeatable=\(first == second) \(String(format: "%.1f", seconds))s")
+                    + " repeatable=\(first == second) \(String(format: "%.1f", seconds))s"
+                    + (words.map {
+                        " | words right=\(percent($0.accuracy)) wrong=\(percent($0.wrongShare))"
+                            + " nobody=\(percent($0.unattributedShare)) of \($0.scoredWords)"
+                    } ?? ""))
         }
         if let out = environment["BLAISE_DIARIZATION_OUT"] {
             let encoder = JSONEncoder()
@@ -147,20 +232,33 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
         }
     }
 
-    private func makeDiarizer(modelsParent: String?) async throws -> FluidAudioDiarizer {
+    private func makeEngines(
+        modelsParent: String?
+    ) async throws -> (FluidAudioDiarizer, FluidAudioParakeetEngine) {
         let dataRoot = try makeTempRoot()
         let settings = SettingsStore(database: try BlaiseDatabase(rootURL: dataRoot))
         let parent = modelsParent
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/FluidAudio/Models").path
-        try await settings.set(
-            "engine.\(FluidAudioDiarizer.diarizerID).\(FluidAudioDiarizer.modelsPathKey)",
-            to: parent)
-        return FluidAudioDiarizer(
-            configuration: EngineConfiguration(
-                engineID: FluidAudioDiarizer.diarizerID,
-                descriptors: FluidAudioDiarizer.descriptors,
-                settings: settings, secrets: InMemorySecretStore()),
-            dataRoot: dataRoot)
+        func configuration(
+            _ id: String, _ key: String, _ descriptors: [EngineConfigDescriptor]
+        ) async throws -> EngineConfiguration {
+            try await settings.set("engine.\(id).\(key)", to: parent)
+            return EngineConfiguration(
+                engineID: id, descriptors: descriptors, settings: settings,
+                secrets: InMemorySecretStore())
+        }
+        return (
+            FluidAudioDiarizer(
+                configuration: try await configuration(
+                    FluidAudioDiarizer.diarizerID, FluidAudioDiarizer.modelsPathKey,
+                    FluidAudioDiarizer.descriptors),
+                dataRoot: dataRoot),
+            FluidAudioParakeetEngine(
+                configuration: try await configuration(
+                    FluidAudioParakeetEngine.engineID, FluidAudioParakeetEngine.modelsPathKey,
+                    FluidAudioParakeetEngine.descriptors),
+                dataRoot: dataRoot)
+        )
     }
 }

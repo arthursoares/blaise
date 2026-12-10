@@ -116,7 +116,7 @@ public struct DiarizedSegment: Codable, Sendable, Equatable {
 /// fingerprint material, noted only).
 public actor FluidAudioDiarizer: Diarizing {
     public static let diarizerID = "fluidaudio-diarizer-offline"
-    public static let producerID = "fluidaudio-offline/0.18.6"
+    public static let producerID = "fluidaudio-offline/0.18.6+overlap"
     public nonisolated let producer: String? = FluidAudioDiarizer.producerID
     public static let modelsPathKey = "modelsPath"
     /// Local cache folder FluidAudio downloads into. NOT the HF repo name:
@@ -284,10 +284,12 @@ public actor FluidAudioDiarizer: Diarizing {
         }
         let audioDuration = wavInfo.duration
 
-        // One speaker per instant: words are attributed to a single person, and
-        // a rename anchor must land in exactly one cluster.
+        // Keep what people say over each other, and turns under a second ("Yeah"):
+        // dropped speech leaves its words to whoever talked around them. The
+        // merge picks one speaker per word.
         var config = OfflineDiarizerConfig.default
-        config.exclusiveSegments = true
+        config.exclusiveSegments = false
+        config.minSegmentDuration = 0
 
         if Task.isCancelled { throw EngineError.cancelled }
         let raw: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)]
@@ -344,6 +346,26 @@ public actor FluidAudioDiarizer: Diarizing {
             namespacePrefix: "S").output
     }
 
+    /// A voice needs about a second of speech to be told apart. Inside a
+    /// conversation the turns around a short one help place it; a lone "yeah" has
+    /// nothing, and its label was right only 60% of the time on reference
+    /// recordings. Drops turns under `identifiableSeconds` with no full-length turn
+    /// within the merge's reach, so their words stay unattributed instead of
+    /// putting a possible "yes" in the wrong mouth.
+    static let identifiableSeconds = 1.0
+    static func withoutIsolatedShortTurns(
+        _ turns: [(label: String, start: Double, end: Double)]
+    ) -> [(label: String, start: Double, end: Double)] {
+        let full = turns.filter { $0.end - $0.start >= identifiableSeconds }
+        return turns.filter { turn in
+            turn.end - turn.start >= identifiableSeconds
+                || full.contains {
+                    $0.start - turn.end <= SpeakerMerger.nearestReachSeconds
+                        && turn.start - $0.end <= SpeakerMerger.nearestReachSeconds
+                }
+        }
+    }
+
     static func normalizedResult(
         _ raw: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)],
         centroids: [String: [Float]],
@@ -361,6 +383,7 @@ public actor FluidAudioDiarizer: Diarizing {
             if end <= segment.startSeconds { continue }
             clamped.append((segment.speakerLabel, segment.startSeconds, end))
         }
+        clamped = withoutIsolatedShortTurns(clamped)
         var labelMap: [String: String] = [:]
         var segments: [DiarizedSegment] = []
         for segment in clamped {

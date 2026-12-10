@@ -55,6 +55,33 @@ private func diar(_ segs: [(String, Double, Double)]) -> DiarizationOutput {
         #expect(applied[0].speakerName == "Alice")
     }
 
+    /// The renamed voice's long turn wins over an "mm-hmm" said across it; two
+    /// comparable turns are undecidable, so the rename waits for the user.
+    @Test func fallbackReMapWithPeopleTalkingOverEachOther() async throws {
+        func remapped(onto fresh: DiarizationOutput) async throws -> SpeakerRename {
+            let db = try makeDatabase()
+            let meeting = makeMeeting()
+            try await MeetingRepository(database: db).create(meeting)
+            try await db.pool.write { conn in
+                try SpeakerRenameStore.upsert(
+                    conn, meetingID: meeting.id, speakerLabel: "S0", name: "Alice",
+                    diarization: diar([("S0", 0, 10)]), now: msDate(), ownerIdentitySet: .empty)
+                try SpeakerRenameStore.remapForFreshDiarization(
+                    conn, meetingID: meeting.id, fresh: fresh, now: msDate())
+            }
+            let rows = try await db.pool.read {
+                try SpeakerRenameStore.all($0, meetingID: meeting.id)
+            }
+            return try #require(rows.first)
+        }
+        let backchannel = try await remapped(onto: diar([("S0", 4.8, 5.4), ("S1", 0, 10)]))
+        #expect(backchannel.speakerLabel == "S1")
+        #expect(!backchannel.stale)
+        let comparable = try await remapped(onto: diar([("S1", 0, 8), ("S2", 4, 10)]))
+        #expect(comparable.speakerLabel == "S0")
+        #expect(comparable.stale)
+    }
+
     @Test func fallbackReMapReKeys() async throws {
         let db = try makeDatabase()
         let meeting = makeMeeting()
