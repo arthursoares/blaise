@@ -116,7 +116,7 @@ public struct DiarizedSegment: Codable, Sendable, Equatable {
 /// fingerprint material, noted only).
 public actor FluidAudioDiarizer: Diarizing {
     public static let diarizerID = "fluidaudio-diarizer-offline"
-    public static let producerID = "fluidaudio-offline/0.18.6"
+    public static let producerID = "fluidaudio-offline/0.18.6+overlap"
     public nonisolated let producer: String? = FluidAudioDiarizer.producerID
     public static let modelsPathKey = "modelsPath"
     /// Local cache folder FluidAudio downloads into. NOT the HF repo name:
@@ -284,10 +284,12 @@ public actor FluidAudioDiarizer: Diarizing {
         }
         let audioDuration = wavInfo.duration
 
-        // One speaker per instant: words are attributed to a single person, and
-        // a rename anchor must land in exactly one cluster.
+        // Keep what people say over each other, and turns under a second ("Yeah"):
+        // dropped speech leaves its words to whoever talked around them. The
+        // merge picks one speaker per word.
         var config = OfflineDiarizerConfig.default
-        config.exclusiveSegments = true
+        config.exclusiveSegments = false
+        config.minSegmentDuration = 0
 
         if Task.isCancelled { throw EngineError.cancelled }
         let raw: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)]
