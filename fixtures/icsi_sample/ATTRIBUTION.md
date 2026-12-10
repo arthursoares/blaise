@@ -32,6 +32,10 @@ Everything in this `fixtures/icsi_sample/` directory is licensed under
 
 - `Bmr001_excerpt_5min.wav` — the audio excerpt (a trimmed derivative of the
   CC BY 4.0 source).
+- `Bmr001_excerpt_5min.rttm` — who really speaks when, for the same five minutes:
+  the corpus's own human segment annotations (`Segments/Bmr001.*.segs.xml` in
+  `ICSI_core_NXT.zip`), converted to RTTM and cut at 300 s. The speaker ids are
+  the corpus's anonymous participant codes.
 - The committed ASR / diarization / transcript JSON fixtures derived from it
   (`raw_asr.json`, `diarization.json`, `transcript_intermediate_pinned.json`,
   `transcript_pinned.json`, `pin_manifest.json`) — machine-generated
