@@ -337,7 +337,8 @@ extension SpeakerResolution {
     ///    at token boundaries, folded) occurs in a segment's text AND no
     ///    token is blocked AND the name is ≥ 2 characters. Blocked token =
     ///    (folded) member of the effective suppression set AND NOT a member
-    ///    of `commonNames`.
+    ///    of `commonNames` AND NOT written as a name in this transcript
+    ///    (`isWrittenAsName`).
     /// 3. No-overwrite precedence: a segment whose `speakerName` is already
     ///    set is never changed (mechanical wins over LLM; first application
     ///    wins).
@@ -358,6 +359,7 @@ extension SpeakerResolution {
         // Folded token streams per segment (token boundaries; a name does not
         // match across segment boundaries).
         let segmentTokens: [[String]] = segments.map { Self.foldedTokens($0.text) }
+        let written = segments.map { VocabTokenizer.tokenize($0.text) }
 
         var validated: [String: String] = [:]
         for (label, name) in assignments.sorted(by: { $0.key < $1.key }) {
@@ -382,7 +384,10 @@ extension SpeakerResolution {
                 continue
             }
             let nameTokens = Self.foldedTokens(name)
-            let blocked = nameTokens.contains { suppression.contains($0) && !commonNames.contains($0) }
+            let blocked = nameTokens.contains {
+                suppression.contains($0) && !commonNames.contains($0)
+                    && !Self.isWrittenAsName($0, in: written)
+            }
             let longEnough = name.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
             let verbatim =
                 !nameTokens.isEmpty && !blocked && longEnough
@@ -412,6 +417,25 @@ extension SpeakerResolution {
             named.speakerName = name
             return named
         }
+    }
+
+    /// Many first names are also among the most frequent words ("Mark", "Chris"),
+    /// so frequency alone cannot tell them from ordinary ones. The transcript can:
+    /// it capitalizes names where nothing else is capitalized. True when the word
+    /// is capitalized in most of its occurrences INSIDE a sentence; a sentence's
+    /// first word proves nothing, and a stray capital is outvoted.
+    private static func isWrittenAsName(_ folded: String, in segments: [[VocabToken]]) -> Bool {
+        var capitalized = 0
+        var lowercase = 0
+        for tokens in segments {
+            for (previous, token) in zip(tokens, tokens.dropFirst())
+            where VocabNormalization.canonicalMode(token.core) == folded {
+                let opensSentence = previous.suffix.contains { ".!?…:".contains($0) }
+                if opensSentence { continue }
+                if token.core.first?.isUppercase == true { capitalized += 1 } else { lowercase += 1 }
+            }
+        }
+        return capitalized > lowercase
     }
 
     /// Folded word tokens (C5 tokenizer: whitespace split, edge punctuation

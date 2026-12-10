@@ -97,6 +97,31 @@ private func apply(
         #expect(applied[0].speakerName == "Fábio Souza")
     }
 
+    /// Someone who isn't on the invite can only be named by the transcript, and
+    /// many first names are also among the most frequent words.
+    @Test func frequentWordIsANameWhenTheTranscriptWritesItAsOne() {
+        for name in ["Chris", "Mark", "Sarah"] {
+            let segments = transcript([
+                ("S0", "I think \(name) can send it today."), ("S1", "Sure, will do."),
+            ])
+            #expect(apply(["S1": name], to: segments)[1].speakerName == name)
+        }
+    }
+
+    @Test func frequentWordStaysBlockedWithoutThatEvidence() {
+        // Only at the start of a sentence, where every word is capitalized.
+        let opening = transcript([("S0", "Mark the date. Mark it now."), ("S1", "Sure.")])
+        #expect(apply(["S1": "Mark"], to: opening)[1].speakerName == nil)
+        // Mostly an ordinary word; one stray capital is noise.
+        let stray = transcript([
+            ("S0", "we will see, it will work, and Will that do"), ("S1", "Sure."),
+        ])
+        #expect(apply(["S1": "Will"], to: stray)[1].speakerName == nil)
+        // Never spoken at all.
+        let absent = transcript([("S0", "nobody said it"), ("S1", "Sure.")])
+        #expect(apply(["S1": "Chris"], to: absent)[1].speakerName == nil)
+    }
+
     @Test func suppressedCommonWordIsBlockedAsName() {
         // "Vamos" occurs verbatim, but it is a suppression member and not a
         // known given name → blocked.

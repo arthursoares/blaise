@@ -9,9 +9,9 @@ public struct OwnerIdentitySet: Sendable, Equatable {
         var names = [user.name] + user.aliases
         let email = user.email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !email.isEmpty {
-            names.append(contentsOf: attendees.compactMap { attendee in
+            names.append(contentsOf: attendees.flatMap { attendee in
                 attendee.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    == email ? attendee.name : nil
+                    == email ? [attendee.name, AttendeeDisplay.displayName(attendee)] : []
             })
         }
         self.init(

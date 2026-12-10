@@ -73,7 +73,7 @@ public enum GroundedPersonHints {
         // Person-slot membership is the PRIMARY grounding (a participant /
         // resolved speaker), distinct from a body full-name match.
         let personSlotKeys: Set<String> = {
-            var names: [String] = attendees.map(\.name)
+            var names: [String] = attendees.map(AttendeeDisplay.displayName)
             names.append(contentsOf: segments.compactMap(\.speakerName))
             return Set(names.map(canonicalKey).filter { !$0.isEmpty })
         }()

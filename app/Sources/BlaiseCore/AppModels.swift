@@ -40,7 +40,8 @@ public enum BlaiseDateFormat {
 /// Human display name for an attendee. Calendar sources frequently deliver
 /// the email address AS the name; render the local-part prettified
 /// ("robin.cole" → "Robin Cole") and keep the full email for a
-/// tooltip/secondary line.
+/// tooltip/secondary line. Also the name every matching rule and engine request
+/// uses: an address matches nothing anyone says, and never goes to an engine.
 public enum AttendeeDisplay {
     /// Header-presentable attendees only: drops `.meetExtension` rows whose
     /// name is not name-shaped (markup/sentence junk a pre-0.2.0 extension

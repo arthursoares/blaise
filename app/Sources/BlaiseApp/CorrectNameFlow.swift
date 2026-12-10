@@ -199,7 +199,7 @@ final class CorrectNameModel {
     var rule2Candidate: String? {
         let folded = VocabNormalization.canonicalMode(original)
         guard folded.count >= 4 else { return nil }
-        var candidates = Set(meeting.attendees.map(\.name))
+        var candidates = Set(meeting.attendees.map(AttendeeDisplay.displayName))
         // L-5: resolved speakers from the transcript are rule-2 candidates too.
         candidates.formUnion(resolvedSpeakers)
         if let segs = notes?.structured {
