@@ -805,7 +805,7 @@ private let namedProposal = SpeakerNameProposal(
         let segmentsBefore = try await harness.segments(meeting.id)
         let queueBefore = try await harness.queueRows(meeting.id)
         let asrCallsBefore = harness.asr.state.withLock { $0.requests.count }
-        let diarizeCallsBefore = harness.diarizer.state.withLock { $0.expectedSpeakerCounts.count }
+        let diarizeCallsBefore = harness.diarizer.state.withLock { $0.calls }
         let firstNotes = try #require(
             try await NotesRepository(database: harness.database).fetch(meetingID: meeting.id))
 
@@ -838,7 +838,7 @@ private let namedProposal = SpeakerNameProposal(
         #expect(try await harness.segments(meeting.id) == segmentsBefore)
         #expect(harness.asr.state.withLock { $0.requests.count } == asrCallsBefore)
         #expect(
-            harness.diarizer.state.withLock { $0.expectedSpeakerCounts.count }
+            harness.diarizer.state.withLock { $0.calls }
                 == diarizeCallsBefore)
         // The human artifact was promoted from the row this run installed, and
         // the marker that covers the gap between those two writes is retired.

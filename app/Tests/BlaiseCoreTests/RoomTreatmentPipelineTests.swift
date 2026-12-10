@@ -118,14 +118,14 @@ struct RoomTreatmentPipelineTests {
             $0.speakerLabel == "M0"
         })
         let callsAfterFirst = harness.diarizer.state.withLock {
-            $0.expectedSpeakerCounts.count
+            $0.calls
         }
 
         try await harness.seedUsableVoiceProfile(embedding: [0, 1])
         let stamped = try await harness.pipeline.regenerate(meetingID: meeting.id)
         #expect(stamped.roomTreatment?.ownerStampedClusters == 1)
         #expect(harness.diarizer.state.withLock {
-            $0.expectedSpeakerCounts.count
+            $0.calls
         } == callsAfterFirst)
         #expect(try await harness.segments(meeting.id).contains {
             $0.speakerLabel == TranscriptSegment.userLabel
@@ -419,31 +419,29 @@ struct RoomTreatmentPipelineTests {
                 reminted.structured.detailedNotes, groundedMLabels: ["M0", "M1"]))
     }
 
-    /// §4.1 row 1 in fact, not just in name: an attendee list that resolves to
-    /// zero others must leave the mic clusterer unconstrained. A bound of 1
-    /// collapses the whole room into one cluster and stamps it `user`.
-    @Test("a ROOM row whose attendee list yields no others passes nil to the mic diarizer")
-    func roomRowDegenerateAttendeeCountIsUnconstrained() async throws {
+    /// A meeting saved by an older diarizer is split again on the next
+    /// regeneration — both tracks — and then reused like any other.
+    @Test("regeneration re-diarizes once when the producer changed, on both tracks")
+    func producerChangeReDiarizesOnce() async throws {
         let harness = try await makePipelineHarness()
-        func counts() -> [Int?] { harness.diarizer.state.withLock { $0.expectedSpeakerCounts } }
-        // A calendar list that carries only the user: the counting rule
-        // subtracts him, leaving zero others.
-        let userOnlyCalendar = [
-            Attendee(name: "Sam Rivera", email: "sam.rivera@vexatron.test", source: .calendar)
-        ]
-        let degenerate = try await harness.plantCapturedMeeting(
-            tracks: [.system, .mic], attendees: userOnlyCalendar,
-            source: .inPerson, captureFacts: explicitRoomFacts, encodeTracks: false)
-        _ = try await harness.pipeline.processCaptured(meetingID: degenerate.id)
-        #expect(counts() == [nil, nil])
+        func calls() -> Int { harness.diarizer.state.withLock { $0.calls } }
+        let meeting = try await harness.plantCapturedMeeting(
+            tracks: [.system, .mic], source: .inPerson,
+            captureFacts: explicitRoomFacts, encodeTracks: false)
+        _ = try await harness.pipeline.processCaptured(meetingID: meeting.id)
+        _ = try await harness.pipeline.renameSpeaker(
+            meetingID: meeting.id, speakerLabel: "M0", to: "Dana Okonkwo")
+        _ = try await harness.pipeline.regenerate(meetingID: meeting.id)
+        #expect(calls() == 2, "same producer: both tracks reused")
 
-        // Control: a second calendar attendee makes the estimate real again.
-        let twoUp = try await harness.plantCapturedMeeting(
-            tracks: [.system, .mic],
-            attendees: userOnlyCalendar
-                + [Attendee(name: "Dana Okonkwo", email: nil, source: .calendar)],
-            source: .inPerson, captureFacts: explicitRoomFacts, encodeTracks: false)
-        _ = try await harness.pipeline.processCaptured(meetingID: twoUp.id)
-        #expect(counts() == [nil, nil, 1, 2])
+        harness.diarizer.state.withLock { $0.producer = "next" }
+        _ = try await harness.pipeline.regenerate(meetingID: meeting.id)
+        #expect(calls() == 4, "new producer: both tracks split again")
+        #expect(try await harness.segments(meeting.id).contains {
+            $0.speakerLabel == "M0" && $0.speakerName == "Dana Okonkwo"
+        })
+
+        _ = try await harness.pipeline.regenerate(meetingID: meeting.id)
+        #expect(calls() == 4, "the new result is reused on both tracks")
     }
 }

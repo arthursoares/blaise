@@ -59,7 +59,7 @@ private func makeRealDiarizer() async throws -> FluidAudioDiarizer {
 
         let diarizer = try await makeRealDiarizer()
         try await diarizer.prepare()
-        let output = try await diarizer.diarize(audioURL: silent, expectedSpeakerCount: nil)
+        let output = try await diarizer.diarize(audioURL: silent)
         #expect(output.segments.isEmpty)
         #expect(output.speakerCount == 0)
     }
@@ -87,7 +87,7 @@ private func makeRealDiarizer() async throws -> FluidAudioDiarizer {
             FluidAudioDiarizer.modelsPresent(
                 at: fluidAudioModelsParent.appendingPathComponent(
                     FluidAudioDiarizer.repoFolderName, isDirectory: true)))
-        let output = try await diarizer.diarize(audioURL: icsiClip, expectedSpeakerCount: nil)
+        let output = try await diarizer.diarize(audioURL: icsiClip)
         let elapsed = Date().timeIntervalSince(prepared)
         print(
             "[integration] diarizer icsi: \(output.segments.count) segments, \(output.speakerCount) speakers; prepare \(String(format: "%.1f", prepared.timeIntervalSince(started))) s, diarize \(String(format: "%.1f", elapsed)) s"
@@ -172,7 +172,7 @@ private func makeRealDiarizer() async throws -> FluidAudioDiarizer {
 
         let diarizer = try await makeRealDiarizer()
         let diarStart = Date()
-        let diarization = try await diarizer.diarize(audioURL: icsiClip, expectedSpeakerCount: nil)
+        let diarization = try await diarizer.diarize(audioURL: icsiClip)
         let diarElapsed = Date().timeIntervalSince(diarStart)
 
         let merged = SpeakerMerger.merge(

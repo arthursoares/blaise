@@ -63,19 +63,6 @@ public struct Attendee: Codable, Sendable, Equatable {
         self.email = email
         self.source = source
     }
-
-    /// The USER-IMPLICIT COUNTING RULE: how many people OTHER than the user an
-    /// attendee list stands for. Lists are stored literal; the user is never
-    /// matched by identity (matching fails pre-onboarding and on alias emails).
-    /// A `.calendar`-sourced list includes the user structurally (his calendars
-    /// invite him), so exactly one is subtracted however mixed the list;
-    /// `.meetExtension` rosters already skip self and `.manual` lists are
-    /// others-only by UI convention (the participant sheet states it), so those
-    /// count as they stand.
-    public static func othersCount(in attendees: [Attendee]) -> Int {
-        let includesUser = attendees.contains { $0.source == .calendar }
-        return includesUser ? attendees.count - 1 : attendees.count
-    }
 }
 
 /// Engine identity = model + runtime (decision D5). Set whenever the

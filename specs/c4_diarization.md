@@ -20,13 +20,14 @@ Speaker-attributed transcripts: diarize the meeting audio, merge speaker turns w
 protocol Diarizing: Sendable {
   func prepare() async throws
   func availability() async -> EngineAvailability
-  func diarize(audioURL: URL, attendeeCount: Int?) async throws -> DiarizationOutput
+  var producer: String? { get }
+  func diarize(audioURL: URL) async throws -> DiarizationOutput
 }
-struct DiarizationOutput { let segments: [DiarizedSegment]; let speakerCount: Int }
+struct DiarizationOutput { let segments: [DiarizedSegment]; let speakerCount: Int; var producer: String? }
 struct DiarizedSegment { let speakerLabel: String /* "S0"… */; let startSeconds: Double; let endSeconds: Double }
 ```
 
-Label convention: `DiarizedSegment.speakerLabel` is normalized to `"S<n>"` (n = 0-based cluster index in first-appearance order) by the `Diarizing` implementation, whatever the library's native labels. `speakerCount` = distinct labels AFTER clamping/drops. Production impl: FluidAudio 0.15.2 `OfflineDiarizerManager` (pyannote community-1 CoreML port, 17 ms resolution; the 10 s snapping in early research was the CLI streaming mode). `OfflineDiarizerModels.load(from:)` (direct model loading — the C3 wipe-repair pattern owns failure handling; the manager's own prepare has a competing purge-retry) → cache `<dataRoot>/models/fluidaudio-diar`; config defaults; `withSpeakers(min: 1, max: attendeeCount + 1)` when count known (never `exactly`). Same actor + task-chain serialization, integrity/wipe-repair, and availability patterns as C3's FluidAudio engine. **Output post-processing (C4-owned): diarization segments are clamped to the audio duration** — the probed real output overruns it (max end 300.0849 on a 300.032 s file; frame-quantization overshoot), while C3-normalized ASR segments are already clamped; segments entirely past EOF are dropped. Embeddings exposed by the API are NOT persisted (V1.1 fingerprint material, noted only). SpeakerKit (MIT, argmax-oss-swift v1.0.0, verified OSS) is the recorded fallback — swap = one conformance (D10).
+Label convention: `DiarizedSegment.speakerLabel` is normalized to `"S<n>"` (n = 0-based cluster index in first-appearance order) by the `Diarizing` implementation, whatever the library's native labels. `speakerCount` = distinct labels AFTER clamping/drops. Production impl: FluidAudio 0.18.6 `OfflineDiarizerManager` (pyannote community-1 CoreML port, 17 ms resolution; the 10 s snapping in early research was the CLI streaming mode). `OfflineDiarizerModels.load(from:)` (direct model loading — the C3 wipe-repair pattern owns failure handling; the manager's own prepare has a competing purge-retry) → cache `<dataRoot>/models/fluidaudio-diar`; config defaults plus `exclusiveSegments` (one speaker at any instant: a word belongs to one person, and a rename anchor must land in one cluster). **The number of speakers is never constrained.** An invite list is not a census of voices — guests join uninvited, people share a laptop — and a cap one too low fuses two people into one cluster, which no later stage can undo; a correct or generous cap changes nothing. **Reuse:** `DiarizationOutput.producer` records what made a saved result; a regeneration reuses it only while it matches the current diarizer's `producer`, otherwise both tracks are diarized again, once, and rename rows follow by anchor (G2 §4). The producer string is bumped when the same audio would be split differently. Same actor + task-chain serialization, integrity/wipe-repair, and availability patterns as C3's FluidAudio engine. **Output post-processing (C4-owned): diarization segments are clamped to the audio duration** — the probed real output overruns it (max end 300.0849 on a 300.032 s file; frame-quantization overshoot), while C3-normalized ASR segments are already clamped; segments entirely past EOF are dropped. Embeddings exposed by the API are NOT persisted (V1.1 fingerprint material, noted only). SpeakerKit (MIT, argmax-oss-swift v1.0.0, verified OSS) is the recorded fallback — swap = one conformance (D10).
 
 ### 2. `SpeakerMerger`
 
@@ -61,7 +62,7 @@ struct SpeakerHints {
   let recordingStartEpochMillis: Int64?        // C7 supplies from Meeting.startedAt; events with this nil are ignored (logged)
 }
 // (Attendees play no role in resolve() — events carry the names; C7 keeps the
-// attendee list for apply()'s allowed names and for Diarizing's attendeeCount.)
+// attendee list for apply()'s allowed names.)
 struct ActiveSpeakerEvent: Codable, Equatable {  // C12 contract, pinned here
   let displayName: String
   let participantID: String?                   // Meet's stable participant id when scrape-able; nil tolerated

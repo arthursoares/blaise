@@ -4,8 +4,7 @@ import Testing
 
 // Measures the shipping diarizer against recordings whose true speakers are
 // known. Two parts: always-on unit tests for the scorer, and an opt-in
-// benchmark (real models, real audio) that prints one line per recording and
-// speaker-count hint.
+// benchmark (real models, real audio) that prints one line per recording.
 //
 //   BLAISE_DIARIZATION_EVAL=1     run the benchmark
 //   BLAISE_DIARIZATION_CORPUS=…   directory of <name>.wav (16 kHz mono) +
@@ -86,8 +85,6 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
 @Suite(.serialized) struct DiarizationEvalTests {
     private struct Row: Codable {
         var recording: String
-        var hint: String
-        var expectedSpeakerCount: Int?
         var score: DiarizationScore
         var seconds: Double
         /// The same input scored identically on a second run.
@@ -126,34 +123,22 @@ private func seg(_ label: String, _ start: Double, _ end: Double) -> DiarizedSeg
                     contentsOf: wav.deletingPathExtension().appendingPathExtension("rttm"),
                     encoding: .utf8))
             let duration = try WAVHeader.read(at: wav).duration
-            let truth = Set(reference.map(\.speakerLabel)).count
-            // What the pipeline really passes: nothing (no attendees), the right
-            // count, or an invite list that overcounts / undercounts the voices.
-            var hints: [(String, Int?)] = [
-                ("none", nil), ("exact", truth), ("over+3", truth + 3),
-            ]
-            if truth > 1 { hints.append(("under-1", truth - 1)) }
-            for (hint, expected) in hints {
-                let started = Date()
-                let first = try await diarizer.diarize(
-                    audioURL: wav, expectedSpeakerCount: expected)
-                let seconds = Date().timeIntervalSince(started)
-                let second = try await diarizer.diarize(
-                    audioURL: wav, expectedSpeakerCount: expected)
-                let score = DiarizationScorer.score(
-                    reference: reference, hypothesis: first.segments, duration: duration)
-                rows.append(
-                    Row(
-                        recording: name, hint: hint, expectedSpeakerCount: expected, score: score,
-                        seconds: seconds, repeatable: first == second))
-                func percent(_ value: Double) -> String { String(format: "%5.1f%%", value * 100) }
-                print(
-                    "[diarization-eval] \(name) hint=\(hint)"
-                        + " DER=\(percent(score.der)) confusion=\(percent(score.confusion))"
-                        + " miss=\(percent(score.missed)) fa=\(percent(score.falseAlarm))"
-                        + " speakers=\(score.hypothesisSpeakers)/\(score.referenceSpeakers)"
-                        + " repeatable=\(first == second) \(String(format: "%.1f", seconds))s")
-            }
+            let started = Date()
+            let first = try await diarizer.diarize(audioURL: wav)
+            let seconds = Date().timeIntervalSince(started)
+            let second = try await diarizer.diarize(audioURL: wav)
+            let score = DiarizationScorer.score(
+                reference: reference, hypothesis: first.segments, duration: duration)
+            rows.append(
+                Row(
+                    recording: name, score: score, seconds: seconds, repeatable: first == second))
+            func percent(_ value: Double) -> String { String(format: "%5.1f%%", value * 100) }
+            print(
+                "[diarization-eval] \(name)"
+                    + " DER=\(percent(score.der)) confusion=\(percent(score.confusion))"
+                    + " miss=\(percent(score.missed)) fa=\(percent(score.falseAlarm))"
+                    + " speakers=\(score.hypothesisSpeakers)/\(score.referenceSpeakers)"
+                    + " repeatable=\(first == second) \(String(format: "%.1f", seconds))s")
         }
         if let out = environment["BLAISE_DIARIZATION_OUT"] {
             let encoder = JSONEncoder()

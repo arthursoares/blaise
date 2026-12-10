@@ -659,47 +659,5 @@ struct CalendarSuggestionTests {
         // attendee both survive.
         #expect(suggestions[0].attendees.map(\.name) == ["Sam Rivera", "Fábio Souza", "Sem Email"])
         #expect(suggestions[0].attendees.allSatisfy { $0.source == .calendar })
-        // …and the derivation, not a filter, is what removes the user.
-        #expect(Attendee.othersCount(in: suggestions[0].attendees) == 2)
-    }
-}
-
-// MARK: - The user-implicit counting rule (room_treatment v9 §9.2)
-
-@Suite("Attendee.othersCount")
-struct AttendeeCountingTests {
-    private func calendar(_ name: String) -> Attendee { Attendee(name: name, source: .calendar) }
-    private func manual(_ name: String) -> Attendee { Attendee(name: name, source: .manual) }
-    private func roster(_ name: String) -> Attendee {
-        Attendee(name: name, source: .meetExtension)
-    }
-
-    @Test("calendar-sourced list includes the user → exactly one subtracted")
-    func calendarSubtractsOne() {
-        #expect(Attendee.othersCount(in: [calendar("Sam Rivera")]) == 0)
-        #expect(
-            Attendee.othersCount(in: [
-                calendar("Sam Rivera"), calendar("Fábio Souza"), calendar("Dana Okonkwo"),
-            ]) == 2)
-    }
-
-    @Test("manual and roster lists are others-only → counted as they stand")
-    func othersOnlySourcesCountLiterally() {
-        #expect(Attendee.othersCount(in: [manual("Fábio Souza"), manual("Dana Okonkwo")]) == 2)
-        #expect(Attendee.othersCount(in: [roster("Fábio Souza"), roster("Dana Okonkwo")]) == 2)
-    }
-
-    @Test("mixed list subtracts exactly once, whatever the mix")
-    func mixedSubtractsOnce() {
-        #expect(
-            Attendee.othersCount(in: [
-                calendar("Sam Rivera"), calendar("Fábio Souza"), manual("Dana Okonkwo"),
-                roster("Marco Vidal"),
-            ]) == 3)
-    }
-
-    @Test("empty list → zero")
-    func emptyIsZero() {
-        #expect(Attendee.othersCount(in: []) == 0)
     }
 }

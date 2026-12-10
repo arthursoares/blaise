@@ -260,8 +260,8 @@ private func tokenize(_ text: String) -> [String] {
         // Provenance honest.
         #expect(result.provenance.engine == "fluidaudio-parakeet-v3")
         #expect(result.provenance.model == "parakeet-tdt-0.6b-v3")
-        #expect(result.provenance.runtime == "FluidAudio 0.15.2/CoreML")
-        #expect(result.provenance.engineVersion == "0.15.2")
+        #expect(result.provenance.runtime == "FluidAudio \(FluidAudioParakeetEngine.runtimeVersion)/CoreML")
+        #expect(result.provenance.engineVersion == FluidAudioParakeetEngine.runtimeVersion)
     }
 
     /// Multiset token overlap relative to the larger side.

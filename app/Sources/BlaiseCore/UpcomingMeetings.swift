@@ -69,9 +69,8 @@ public enum UpcomingMeetings {
     ///   is still a real meeting — it surfaces (the user can always Record).
     ///
     /// Each row's prefilled attendees are the event's list LITERAL — a row that
-    /// starts a recording persists them, and every persisted list is literal
-    /// (the user is implicit; `Attendee.othersCount` subtracts him structurally
-    /// rather than by email match). `attendeeCount` therefore counts the user
+    /// starts a recording persists them, and every persisted list is literal.
+    /// `attendeeCount` therefore counts the user
     /// too. Sorted by start then title. Empty when nothing remains (the
     /// deferred section collapses to nothing — no "no meetings" chrome).
     public static func rows(

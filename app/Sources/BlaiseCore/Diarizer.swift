@@ -4,7 +4,7 @@ import os
 
 // C4: diarization seam. `Diarizing` is NOT an `ASREngine` — it has no registry
 // slot; C7 wires it into the pipeline directly. Production impl: FluidAudio
-// 0.15.2 `OfflineDiarizerManager` (pyannote community-1 CoreML port, 17 ms
+// `OfflineDiarizerManager` (pyannote community-1 CoreML port, 17 ms
 // frame resolution). SpeakerKit (argmax-oss-swift v1.0.0, MIT) is the recorded
 // fallback — swap = one conformance (D10).
 
@@ -13,25 +13,26 @@ import os
 public protocol Diarizing: Sendable {
     func prepare() async throws
     func availability() async -> EngineAvailability
-    /// `expectedSpeakerCount` is the caller's best POINT ESTIMATE of distinct
-    /// speakers audible in THIS audio track (nil = unknown). Callers own the
-    /// track topology: a captured system track excludes the user (= remote
-    /// attendee count); a file-first mixed track includes them (= attendees
-    /// + 1). Never pad the estimate — the offline clusterer saturates its
-    /// ceiling on meeting-platform audio, so every unit of slack becomes a
-    /// fabricated speaker (C4 v5.5, measured on three 1:1 field recordings).
-    func diarize(audioURL: URL, expectedSpeakerCount: Int?) async throws -> DiarizationOutput
+    /// Identifies what produces the output. A persisted diarization is reused
+    /// only while this matches the one it was saved with, so bump it whenever
+    /// the same audio would now be split into different speakers.
+    var producer: String? { get }
+    /// There is deliberately no speaker-count parameter: an invite list is not
+    /// a census of voices. Guests join uninvited and people share a laptop, and
+    /// a count one too low fuses two people into one.
+    func diarize(audioURL: URL) async throws -> DiarizationOutput
     func diarizeWithCentroids(
-        audioURL: URL, expectedSpeakerCount: Int?, namespacePrefix: String
+        audioURL: URL, namespacePrefix: String
     ) async throws -> DiarizationResultWithCentroids
 }
 
 public extension Diarizing {
+    var producer: String? { nil }
+
     func diarizeWithCentroids(
-        audioURL: URL, expectedSpeakerCount: Int?, namespacePrefix: String = "S"
+        audioURL: URL, namespacePrefix: String = "S"
     ) async throws -> DiarizationResultWithCentroids {
-        let output = try await diarize(
-            audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount)
+        let output = try await diarize(audioURL: audioURL)
         var labels: [String: String] = [:]
         let segments = output.segments.map { segment in
             let normalized = labels[segment.speakerLabel] ?? {
@@ -45,7 +46,8 @@ public extension Diarizing {
                 endSeconds: segment.endSeconds)
         }
         return DiarizationResultWithCentroids(
-            output: DiarizationOutput(segments: segments, speakerCount: labels.count),
+            output: DiarizationOutput(
+                segments: segments, speakerCount: labels.count, producer: output.producer),
             centroids: [:])
     }
 }
@@ -66,15 +68,20 @@ public struct DiarizationOutput: Codable, Sendable, Equatable {
     public let segments: [DiarizedSegment]
     /// Distinct labels AFTER clamping/drops.
     public let speakerCount: Int
+    /// `Diarizing.producer` of the diarizer that made this; nil when unstated
+    /// (including every artifact saved before the field existed).
+    public var producer: String?
 
-    public init(segments: [DiarizedSegment], speakerCount: Int) {
+    public init(segments: [DiarizedSegment], speakerCount: Int, producer: String? = nil) {
         self.segments = segments
         self.speakerCount = speakerCount
+        self.producer = producer
     }
 
     enum CodingKeys: String, CodingKey {
         case segments
         case speakerCount = "speaker_count"
+        case producer
     }
 }
 
@@ -102,13 +109,15 @@ public struct DiarizedSegment: Codable, Sendable, Equatable {
 
 /// Same actor + FIFO-chain serialization, integrity/wipe-repair, and
 /// availability patterns as C3's `FluidAudioParakeetEngine`. Models are the
-/// heavy shared state; an `OfflineDiarizerManager` is constructed per call so
-/// `withSpeakers(min:max:)` can carry the per-call attendee-count constraint.
+/// heavy shared state; the `OfflineDiarizerManager` around them is cheap and
+/// constructed per call.
 ///
 /// Embeddings exposed by the FluidAudio API are NOT persisted (V1.1 voice
 /// fingerprint material, noted only).
 public actor FluidAudioDiarizer: Diarizing {
     public static let diarizerID = "fluidaudio-diarizer-offline"
+    public static let producerID = "fluidaudio-offline/0.18.6"
+    public nonisolated let producer: String? = FluidAudioDiarizer.producerID
     public static let modelsPathKey = "modelsPath"
     /// Local cache folder FluidAudio downloads into. NOT the HF repo name:
     /// `Repo.folderName` strips the `-coreml` suffix ("speaker-diarization");
@@ -196,21 +205,18 @@ public actor FluidAudioDiarizer: Diarizing {
         try await chain.run { try await self.prepareBody() }
     }
 
-    public func diarize(audioURL: URL, expectedSpeakerCount: Int?) async throws -> DiarizationOutput {
+    public func diarize(audioURL: URL) async throws -> DiarizationOutput {
         try await chain.run {
-            try await self.diarizeBody(
-                audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount,
-                namespacePrefix: "S").output
+            try await self.diarizeBody(audioURL: audioURL, namespacePrefix: "S").output
         }
     }
 
     public func diarizeWithCentroids(
-        audioURL: URL, expectedSpeakerCount: Int?, namespacePrefix: String = "S"
+        audioURL: URL, namespacePrefix: String = "S"
     ) async throws -> DiarizationResultWithCentroids {
         try await chain.run {
             try await self.diarizeBody(
-                audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount,
-                namespacePrefix: namespacePrefix)
+                audioURL: audioURL, namespacePrefix: namespacePrefix)
         }
     }
 
@@ -262,7 +268,7 @@ public actor FluidAudioDiarizer: Diarizing {
     }
 
     private func diarizeBody(
-        audioURL: URL, expectedSpeakerCount: Int?, namespacePrefix: String
+        audioURL: URL, namespacePrefix: String
     ) async throws -> DiarizationResultWithCentroids {
         if Task.isCancelled { throw EngineError.cancelled }
         try await prepareBody()
@@ -278,10 +284,10 @@ public actor FluidAudioDiarizer: Diarizing {
         }
         let audioDuration = wavInfo.duration
 
+        // One speaker per instant: words are attributed to a single person, and
+        // a rename anchor must land in exactly one cluster.
         var config = OfflineDiarizerConfig.default
-        if let bounds = Self.clusteringBounds(expectedSpeakerCount: expectedSpeakerCount) {
-            config = config.withSpeakers(min: bounds.min, max: bounds.max)
-        }
+        config.exclusiveSegments = true
 
         if Task.isCancelled { throw EngineError.cancelled }
         let raw: [(speakerLabel: String, startSeconds: Double, endSeconds: Double)]
@@ -305,7 +311,9 @@ public actor FluidAudioDiarizer: Diarizing {
             // an early touchpoint recording.)
             logger.info("diarization: no speech in track — 0 segments, 0 speakers (valid silence)")
             return DiarizationResultWithCentroids(
-                output: DiarizationOutput(segments: [], speakerCount: 0), centroids: [:])
+                output: DiarizationOutput(
+                    segments: [], speakerCount: 0, producer: Self.producerID),
+                centroids: [:])
         } catch {
             if Task.isCancelled { throw EngineError.cancelled }
             throw EngineError.transient("diarization failed: \(error)")
@@ -316,24 +324,8 @@ public actor FluidAudioDiarizer: Diarizing {
             raw, centroids: centroids, audioDuration: audioDuration,
             namespacePrefix: namespacePrefix)
         logger.info(
-            "diarization[\(namespacePrefix, privacy: .public)]: \(result.output.segments.count)/\(raw.count) segments, \(result.output.speakerCount) speakers, expected \(expectedSpeakerCount.map(String.init) ?? "nil", privacy: .public)")
+            "diarization[\(namespacePrefix, privacy: .public)]: \(result.output.segments.count)/\(raw.count) segments, \(result.output.speakerCount) speakers")
         return result
-    }
-
-    // MARK: - Clustering bounds decision (C4 v5.5)
-
-    /// Speaker bounds for the clusterer when the caller has a count estimate.
-    /// `max` = the estimate EXACTLY, no padding: FluidAudio's offline path
-    /// re-partitions with K-Means whenever VBx's detected count leaves the
-    /// bounds, and on meeting-platform system audio it saturates the ceiling
-    /// every run — measured on three field 1:1s, `max: 2` split the single
-    /// remote speaker into two balanced phantom clusters on every run while
-    /// `max: 1` was correct on every run (the old attendee-count-plus-one
-    /// rule was this bug). `min` stays 1: a silent invitee is common, and an
-    /// inflated floor would fabricate speakers the same way.
-    static func clusteringBounds(expectedSpeakerCount: Int?) -> (min: Int, max: Int)? {
-        guard let expectedSpeakerCount, expectedSpeakerCount >= 1 else { return nil }
-        return (min: 1, max: expectedSpeakerCount)
     }
 
     // MARK: - Output post-processing (C4-owned)
@@ -388,7 +380,8 @@ public actor FluidAudioDiarizer: Diarizing {
                 centroids[native].map { (normalized, $0) }
             })
         return DiarizationResultWithCentroids(
-            output: DiarizationOutput(segments: segments, speakerCount: labelMap.count),
+            output: DiarizationOutput(
+                segments: segments, speakerCount: labelMap.count, producer: producerID),
             centroids: normalizedCentroids)
     }
 }

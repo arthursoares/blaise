@@ -54,12 +54,12 @@ Whisper large-v3-turbo via mlx-whisper 0.4.3 subprocess.
 
 ## Engine 2 — `FluidAudioParakeetEngine` (id `fluidaudio-parakeet-v3`, `.local`)
 
-FluidAudio **0.15.2 exact** (SPM; Apache-2.0, NOTICE/credit in README). Same actor + task-chain serialization; `AsrManager` created once per engine; fresh `TdtDecoderState` per call.
+FluidAudio **0.18.6 exact** (SPM; Apache-2.0, NOTICE/credit in README). Same actor + task-chain serialization; `AsrManager` created once per engine; fresh `TdtDecoderState` per call.
 
 - `prepare()` = `AsrModels.downloadAndLoad(to: <dataRoot>/models/fluidaudio, version: .v3)` (461 MB; disk precheck 1 GB, `.transient` on shortfall). Repair: load failure wipes the models dir; next `prepare()` re-downloads; two consecutive failures → `.permanent`.
-- `availability()`: models-dir integrity + cached last-successful-load result for this launch; named reasons. Cancellation: `Task.isCancelled` before/after inference → `.cancelled`. `languageHint` → FluidAudio language parameter (nil = auto-LID; unknown code → auto + recorded verbatim). Provenance: engine id, model "parakeet-tdt-0.6b-v3", runtime "FluidAudio 0.15.2/CoreML", engineVersion "0.15.2". Config: `modelsPath`. Usage/cost nil.
+- `availability()`: models-dir integrity + cached last-successful-load result for this launch; named reasons. Cancellation: `Task.isCancelled` before/after inference → `.cancelled`. `languageHint` → FluidAudio language parameter (nil = auto-LID; unknown code → auto + recorded verbatim). Provenance: engine id, model "parakeet-tdt-0.6b-v3", runtime "FluidAudio 0.18.6/CoreML", engineVersion "0.18.6". Config: `modelsPath`. Usage/cost nil.
 - **Segments — `TokenSegmenter`:** ports the CLI's token→word merge (thresholds cited from the CLI source file/line in a comment). Port fidelity is validated two ways, honestly scoped to available oracles: (a) synthetic unit fixtures covering each rule (gap split, punctuation split, empty timings → single full-duration segment); (b) the sample-audio integration test transcribes **seg_b** (matching the one committed default-engine sample oracle) and compares our segmenter's TEXT+boundary shape against it tolerantly (exact token-level goldens are impossible — the oracle holds post-merge output only; stated, not papered over). seg_a serves the generic engine assertions. Output passes `SegmentNormalizer`. Engine 2 POPULATES `ASRSegment.words` from its token timings (word merge precedes sentence grouping; both engines must yield non-nil words — asserted in AC2).
-- **Runtime-identity note:** 0.15.2 = rev `7f963cd`, which is NOT verified to contain the research commit f3760dc. The integration test on real audio IS the runtime validation; if its output regresses against the research transcript shape, D5 is revisited before this chunk closes.
+- **Runtime-identity note:** the integration test on real audio IS the validation of a runtime version bump.
 
 ## Registration
 
