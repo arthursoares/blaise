@@ -36,9 +36,9 @@ private struct TestBoom: Error {}
 
         // Regenerate REUSES the persisted diarization (the diarizer is NOT
         // called again) and the rename still applies by label.
-        let diarizeCallsBefore = harness.diarizer.state.withLock { $0.expectedSpeakerCounts.count }
+        let diarizeCallsBefore = harness.diarizer.state.withLock { $0.calls }
         try await harness.pipeline.regenerate(meetingID: meeting.id)
-        let diarizeCallsAfter = harness.diarizer.state.withLock { $0.expectedSpeakerCounts.count }
+        let diarizeCallsAfter = harness.diarizer.state.withLock { $0.calls }
         #expect(diarizeCallsAfter == diarizeCallsBefore, "regenerate must reuse persisted diarization")
 
         let afterSegs = try await segments(harness, meeting.id)

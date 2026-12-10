@@ -3346,14 +3346,9 @@ public actor ProcessingPipeline {
         // 4. diarize — same temp WAV. A regenerate reuses the first run's
         // persisted diarization (deterministic naming; see
         // diarizeReusingPersisted).
-        // File-first mixed track: the user's own voice is IN this audio, so the
-        // point estimate is the others-count plus him (C4 v5.5 + the
-        // user-implicit counting rule). No attendee knowledge → no constraint.
-        let expectedSpeakerCount = meeting.attendees.isEmpty
-            ? nil : Attendee.othersCount(in: meeting.attendees) + 1
         let diarization = try await stage(.diarize, context, meetingID) {
             try await self.diarizeReusingPersisted(
-                meetingID: meetingID, audioURL: tempWAV, expectedSpeakerCount: expectedSpeakerCount,
+                meetingID: meetingID, audioURL: tempWAV,
                 regeneration: context.record.regeneration)
         }
         context.record.diarizationSegmentCount = diarization.segments.count
@@ -3481,8 +3476,12 @@ public actor ProcessingPipeline {
         context.record.asrProvenance = provenance
 
         let captureFactsRead = loadCaptureFacts(meeting: meeting)
+        // Its centroids are keyed by both tracks' cluster labels, so evidence
+        // from another diarizer is as unusable here as its clusters are.
         let persistedRoomTreatment = context.record.regeneration
-            ? loadPersistedRoomTreatment(meetingID: meetingID) : nil
+            ? loadPersistedRoomTreatment(meetingID: meetingID).flatMap {
+                $0.micDiarization.producer == diarizer.producer ? $0 : nil
+            } : nil
         // 4. diarize — both tracks share the stage boundary. The system output
         // remains the only input to speaker resolution; the mic result feeds
         // room treatment and the mic merge.
@@ -3493,11 +3492,8 @@ public actor ProcessingPipeline {
         try await stage(.diarize, context, meetingID) {
             var systemCentroids: [String: [Float]] = [:]
             if systemPresent {
-                let others = Attendee.othersCount(in: meeting.attendees)
-                let expectedSpeakerCount = others == 0 ? nil : others
                 let system = try await self.diarizeSystemReusingPersisted(
                     meetingID: meetingID, audioURL: tempSystemWAV,
-                    expectedSpeakerCount: expectedSpeakerCount,
                     regeneration: context.record.regeneration,
                     persistedCentroids: persistedRoomTreatment?.clusterCentroids.system)
                 diarization = system.output
@@ -3523,10 +3519,7 @@ public actor ProcessingPipeline {
                         centroids: persistedRoomTreatment.clusterCentroids.mic)
                 } else {
                     micDiarization = try await self.diarizeFreshMic(
-                        meetingID: meetingID, audioURL: tempMicWAV,
-                        expectedSpeakerCount: self.expectedMicSpeakerCount(
-                            meeting: meeting, facts: captureFactsRead.facts,
-                            profile: profileSnapshot))
+                        meetingID: meetingID, audioURL: tempMicWAV)
                 }
             } catch is CancellationError {
                 throw EngineError.cancelled
@@ -3578,6 +3571,7 @@ public actor ProcessingPipeline {
                 },
                 profile: profileSnapshot,
                 persistedRenameClusters: renamedMicClusters)
+            evaluation.artifact.micDiarization.producer = micDiarization.output.producer
             let elapsed = micClock.now - micStart
             evaluation.counters.micDiarizeSeconds =
                 Double(elapsed.components.seconds)
@@ -3818,24 +3812,25 @@ public actor ProcessingPipeline {
     // MARK: - Diarization persistence (deterministic regenerate)
 
     /// Stage-4 diarization: on a regeneration that can reuse the FIRST run's
-    /// persisted output, reuse it — the FluidAudio clusterer is nondeterministic
-    /// across runs (turn boundaries shift), so re-diarizing would re-vote the
-    /// durable Meet speaker events onto different clusters and could drop names
-    /// that previously attached (field exhibit, "Futuro do Vexatron": S0/S1
-    /// reverted to unnamed on a regenerate). Reuse makes naming idempotent.
+    /// persisted output, reuse it: re-diarizing can move turn boundaries, which
+    /// re-votes the durable Meet speaker events onto different clusters and can
+    /// drop names that previously attached. Reuse makes naming idempotent.
+    /// Output saved by a DIFFERENT producer is not reused: regenerating is how a
+    /// meeting picks up a better diarizer, once, and its renames follow by anchor.
     /// The artifact is written on EVERY diarize so a regenerate that does fall
     /// back to a fresh diarize (missing artifact) persists its own for the next
     /// one. `process()` (first run) and meetings predating the artifact always
     /// diarize fresh.
     private func diarizeReusingPersisted(
-        meetingID: MeetingID, audioURL: URL, expectedSpeakerCount: Int?, regeneration: Bool
+        meetingID: MeetingID, audioURL: URL, regeneration: Bool
     ) async throws -> DiarizationOutput {
-        if regeneration, let reused = loadPersistedDiarization(meetingID: meetingID) {
+        if regeneration, let reused = loadPersistedDiarization(meetingID: meetingID),
+            reused.producer == diarizer.producer
+        {
             logger.info("regenerate: reusing persisted diarization (\(reused.segments.count) segments) — naming stays deterministic")
             return reused
         }
-        let fresh = try await diarizer.diarize(
-            audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount)
+        let fresh = try await diarizer.diarize(audioURL: audioURL)
         // G2 §4 (R4-H1 ordering): on the MISSING-ARTIFACT fallback, re-map +
         // re-key the speaker-rename rows by anchor against this FRESH
         // clustering and COMMIT that BEFORE persisting the fresh artifact — a
@@ -3859,16 +3854,17 @@ public actor ProcessingPipeline {
     }
 
     private func diarizeSystemReusingPersisted(
-        meetingID: MeetingID, audioURL: URL, expectedSpeakerCount: Int?,
+        meetingID: MeetingID, audioURL: URL,
         regeneration: Bool, persistedCentroids: [String: [Float]]?
     ) async throws -> DiarizationResultWithCentroids {
-        if regeneration, let reused = loadPersistedDiarization(meetingID: meetingID) {
+        if regeneration, let reused = loadPersistedDiarization(meetingID: meetingID),
+            reused.producer == diarizer.producer
+        {
             return DiarizationResultWithCentroids(
                 output: reused, centroids: persistedCentroids ?? [:])
         }
         let fresh = try await diarizer.diarizeWithCentroids(
-            audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount,
-            namespacePrefix: "S")
+            audioURL: audioURL, namespacePrefix: "S")
         let timestamp = now()
         try await database.pool.write { db in
             try SpeakerRenameStore.remapForFreshDiarization(
@@ -3880,11 +3876,10 @@ public actor ProcessingPipeline {
     }
 
     private func diarizeFreshMic(
-        meetingID: MeetingID, audioURL: URL, expectedSpeakerCount: Int?
+        meetingID: MeetingID, audioURL: URL
     ) async throws -> DiarizationResultWithCentroids {
         let fresh = try await diarizer.diarizeWithCentroids(
-            audioURL: audioURL, expectedSpeakerCount: expectedSpeakerCount,
-            namespacePrefix: "M")
+            audioURL: audioURL, namespacePrefix: "M")
         let timestamp = now()
         try await database.pool.write { db in
             try SpeakerRenameStore.remapForFreshDiarization(
@@ -3892,24 +3887,6 @@ public actor ProcessingPipeline {
                 namespacePrefix: "M")
         }
         return fresh
-    }
-
-    private func expectedMicSpeakerCount(
-        meeting: Meeting, facts: CaptureFacts, profile: VoiceProfileSnapshot?
-    ) -> Int? {
-        let profileUsable = profile?.references.isEmpty == false
-        let roomRow =
-            (meeting.source == .inPerson && facts.sourceProvenance == .explicit)
-            || (profileUsable && (meeting.source == .inPerson || facts.linkClass == .none))
-        guard roomRow, !meeting.attendees.isEmpty else { return nil }
-        // A degenerate count is no estimate: an attendee list that resolves to
-        // zero others would cap the mic clusterer at one speaker, collapsing the
-        // whole room into a single cluster — the exact misattribution room
-        // treatment exists to remove. Unconstrained instead, mirroring the
-        // system track's rule.
-        let others = Attendee.othersCount(in: meeting.attendees)
-        guard others > 0 else { return nil }
-        return others + 1
     }
 
     private func loadCaptureFacts(meeting: Meeting) -> CaptureFactsReadResult {

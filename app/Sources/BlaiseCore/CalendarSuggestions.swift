@@ -139,9 +139,7 @@ public enum CalendarSuggestionBuilder {
     /// Builds suggestions from event snapshots: current + upcoming events (a
     /// short look-back through a 2-hour look-ahead) that
     /// have attendees or a meeting link. The prefilled attendee list is the
-    /// event's list LITERAL — the user is not filtered out of it; he is implicit
-    /// in every meeting and the counting rule subtracts him structurally
-    /// (`Attendee.othersCount`), which email matching could not do reliably.
+    /// event's list LITERAL — the user is not filtered out of it.
     /// Source inferred from the link: a meet code → .meet, a zoom/teams host →
     /// .zoom/.teams, any other http(s) link or bare recognized-host mention —
     /// unrecognized platform or a recognized one with no branch of its own — →

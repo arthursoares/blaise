@@ -2,18 +2,14 @@ import FluidAudio
 import Foundation
 import os
 
-/// Engine 2: Parakeet TDT 0.6b v3 via FluidAudio 0.15.2 (exact; CoreML).
+/// Engine 2: Parakeet TDT 0.6b v3 via FluidAudio (exact pin in Package.swift; CoreML).
 /// Same FIFO-chain serialization as the whisper engine; `AsrManager` is
 /// created once per engine, with a fresh `TdtDecoderState` per call.
-///
-/// Runtime-identity note (C3 spec): 0.15.2 = rev 7f963cd, not verified to
-/// contain the research commit f3760dc — the real-audio integration test is
-/// the runtime validation; if its output regresses against the research
-/// transcript shape, D5 is revisited before the chunk closes.
+/// The real-audio integration test validates each runtime bump.
 public actor FluidAudioParakeetEngine: ASREngine {
     public static let engineID = "fluidaudio-parakeet-v3"
     public static let modelName = "parakeet-tdt-0.6b-v3"
-    public static let runtimeVersion = "0.15.2"
+    public static let runtimeVersion = "0.18.6"
     public static let modelsPathKey = "modelsPath"
     /// HF repo folder FluidAudio downloads into (Repo.parakeetV3.folderName).
     static let repoFolderName = "parakeet-tdt-0.6b-v3-coreml"

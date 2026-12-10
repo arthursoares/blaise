@@ -184,38 +184,47 @@ final class PipelineMockDiarizer: Diarizing, @unchecked Sendable {
         var micCentroids: [String: [Float]] = ["M0": [0, 1]]
         var error: EngineError?
         var micError: EngineError?
-        var expectedSpeakerCounts: [Int?] = []
+        var calls = 0
+        var producer: String?
         var namespacePrefixes: [String] = []
     }
 
     let state = Mutex(State())
+    var producer: String? { state.withLock { $0.producer } }
 
     func prepare() async throws {}
     func availability() async -> EngineAvailability { .available }
 
-    func diarize(audioURL: URL, expectedSpeakerCount: Int?) async throws -> DiarizationOutput {
+    func diarize(audioURL: URL) async throws -> DiarizationOutput {
         try state.withLock { state in
-            state.expectedSpeakerCounts.append(expectedSpeakerCount)
+            state.calls += 1
             state.namespacePrefixes.append("S")
             if let error = state.error { throw error }
-            return state.output
+            return stamped(state.output, by: state.producer)
         }
     }
 
+    /// Like the real one, states its producer on everything it returns.
+    private func stamped(_ output: DiarizationOutput, by producer: String?) -> DiarizationOutput {
+        var output = output
+        output.producer = producer
+        return output
+    }
+
     func diarizeWithCentroids(
-        audioURL: URL, expectedSpeakerCount: Int?, namespacePrefix: String
+        audioURL: URL, namespacePrefix: String
     ) async throws -> DiarizationResultWithCentroids {
         try state.withLock { state in
-            state.expectedSpeakerCounts.append(expectedSpeakerCount)
+            state.calls += 1
             state.namespacePrefixes.append(namespacePrefix)
             if namespacePrefix == "M" {
                 if let error = state.micError { throw error }
                 return DiarizationResultWithCentroids(
-                    output: state.micOutput, centroids: state.micCentroids)
+                    output: stamped(state.micOutput, by: state.producer), centroids: state.micCentroids)
             }
             if let error = state.error { throw error }
             return DiarizationResultWithCentroids(
-                output: state.output, centroids: state.systemCentroids)
+                output: stamped(state.output, by: state.producer), centroids: state.systemCentroids)
         }
     }
 }

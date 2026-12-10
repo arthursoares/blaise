@@ -15,7 +15,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.0"),
         // C3: Parakeet v3 CoreML runtime (decision D5). Apache-2.0; NOTICE in README.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.15.2"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.6"),
         // Estúdio Fluido (design v3) micro-delight: Pow change effects
         // (MIT). UI-only — BlaiseApp target, never core. (Vortex 1.0.4 was
         // evaluated and DROPPED: its asset catalog needs actool, which this

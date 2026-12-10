@@ -505,11 +505,9 @@ struct UpcomingMeetingsTests {
                 .init(name: "Robin Cole", email: "robin@example.test")])
         let row = try! #require(
             UpcomingMeetings.rows(from: [m], now: noonSP, calendar: spCal).first)
-        // The user is kept: this list is persisted when the row starts a
-        // recording, and the counting rule subtracts him structurally.
+        // The user is kept: this list is persisted when the row starts a recording.
         #expect(row.attendeeCount == 2)
         #expect(row.attendees.map(\.name) == ["Me", "Robin Cole"])
-        #expect(Attendee.othersCount(in: row.attendees) == 1)
     }
 
     @Test("day-rollover trigger fires across a calendar-day boundary")
