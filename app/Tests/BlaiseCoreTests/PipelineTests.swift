@@ -279,6 +279,59 @@ import Testing
         #expect(segments.contains { $0.speakerLabel == "S0" && $0.speakerName == "Mariana Costa" })
     }
 
+    /// Calendars often deliver the address as the name. The notes engine gets a
+    /// person's name, never the address, and its full-name answer is accepted.
+    @Test func emailOnlyAttendeeIsNamedLikeAPerson() async throws {
+        let harness = try await makePipelineHarness()
+        let address = "mariana.costa@vexatron.test"
+        let meeting = try await harness.importTestMeeting(attendees: [
+            Attendee(name: address, email: address, source: .calendar)
+        ])
+        harness.notesPrimary.state.withLock { state in
+            state.mapping = [
+                SpeakerNameProposal(label: "S0", name: "Mariana Costa", confidence: .high, evidence: "attendee"),
+                SpeakerNameProposal(label: "S1", name: address, confidence: .high, evidence: "attendee"),
+            ]
+        }
+        _ = try await harness.pipeline.process(meetingID: meeting.id)
+        let segments = try await harness.segments(meeting.id)
+        #expect(segments.contains { $0.speakerLabel == "S0" && $0.speakerName == "Mariana Costa" })
+        #expect(!segments.contains { $0.speakerName == address })
+
+        let request = try #require(harness.notesPrimary.state.withLock { $0.requests.first })
+        let message = NotesPromptBuilder.userMessage(for: request)
+        #expect(message.contains("Attendees: Mariana Costa\n"))
+        #expect(!message.contains("@"))
+    }
+
+    /// One voice, two equally confident people: naming it after either would
+    /// credit one with the other's words.
+    @Test func conflictingProposalsLeaveTheVoiceUnnamed() async throws {
+        func names(_ mapping: [SpeakerNameProposal]) async throws -> Set<String> {
+            let harness = try await makePipelineHarness()
+            let meeting = try await harness.importTestMeeting(attendees: [
+                Attendee(name: "Mariana Costa", source: .manual),
+                Attendee(name: "Dana Okonkwo", source: .manual),
+            ])
+            harness.notesPrimary.state.withLock { $0.mapping = mapping }
+            _ = try await harness.pipeline.process(meetingID: meeting.id)
+            return Set(try await harness.segments(meeting.id).compactMap(\.speakerName))
+        }
+        func proposal(_ name: String, _ confidence: ProposalConfidence) -> SpeakerNameProposal {
+            SpeakerNameProposal(label: "S0", name: name, confidence: confidence, evidence: "quoted")
+        }
+        #expect(try await names(
+            [proposal("Mariana Costa", .high), proposal("Dana Okonkwo", .high)]) == [])
+        // A clearly better-supported name still wins.
+        #expect(try await names(
+            [proposal("Dana Okonkwo", .medium), proposal("Mariana Costa", .high)])
+            == ["Mariana Costa"])
+        // The same name twice is agreement.
+        #expect(try await names(
+            [proposal("Mariana Costa", .high), proposal("mariana costa", .high)])
+            == ["Mariana Costa"])
+    }
+
     @Test func correctionsAreAppliedAndLogged() async throws {
         let harness = try await makePipelineHarness()
         harness.asr.state.withLock { state in

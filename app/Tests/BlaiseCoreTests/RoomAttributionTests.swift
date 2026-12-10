@@ -45,6 +45,19 @@ struct RoomAttributionTests {
                 .contains(""))
     }
 
+    @Test("an owner invited by address only is recognized by the name it spells")
+    func ownerSetReadsEmailOnlyAttendee() {
+        let ownerSet = OwnerIdentitySet(
+            user: UserIdentity(name: "Sam", aliases: [], email: "sam.rivera@vexatron.test"),
+            attendees: [
+                Attendee(
+                    name: "sam.rivera@vexatron.test", email: "sam.rivera@vexatron.test",
+                    source: .calendar)
+            ])
+        #expect(ownerSet.contains("Sam Rivera"))
+        #expect(ownerSet.contains("sam.rivera@vexatron.test"))
+    }
+
     @Test("rule 2b drops every owner form in both allowed-name branches")
     func ruleTwoBClosesBothBranches() {
         let ownerSet = OwnerIdentitySet(user: user, attendees: attendees)

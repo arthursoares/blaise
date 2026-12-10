@@ -3066,7 +3066,7 @@ public actor ProcessingPipeline {
                 diarization: diarization.segments, hints: hints, audioDuration: audioDuration)
             segments = resolution.apply(
                 to: segments,
-                attendeeNames: Set(meeting.attendees.map(\.name)),
+                attendeeNames: Set(meeting.attendees.map(AttendeeDisplay.displayName)),
                 eventNames: eventNames,
                 userName: user.name,
                 suppression: vocabulary.suppression,
@@ -4340,18 +4340,26 @@ public actor ProcessingPipeline {
         meeting: Meeting, eventNames: Set<String>, user: UserIdentity,
         vocabulary: PipelineVocabulary
     ) -> [TranscriptSegment] {
+        // Per voice, the best-supported name. Two DIFFERENT names with equal
+        // support mean the voice may be two people: it stays unnamed, because
+        // either choice credits one person with the other's words.
         var assignments: [String: String] = [:]
-        for confidence in [ProposalConfidence.high, .medium] {
-            for proposal in proposals where proposal.confidence == confidence {
-                if let name = proposal.name, assignments[proposal.label] == nil {
-                    assignments[proposal.label] = name
+        for (label, candidates) in Dictionary(grouping: proposals, by: \.label) {
+            for confidence in [ProposalConfidence.high, .medium] {
+                let names = candidates.filter { $0.confidence == confidence }.compactMap(\.name)
+                guard let first = names.first else { continue }
+                if Set(names.map(VocabNormalization.canonicalMode)).count == 1 {
+                    assignments[label] = first
+                } else {
+                    logger.info("voice \(label): conflicting name proposals, left unnamed")
                 }
+                break
             }
         }
         guard !assignments.isEmpty else { return segments }
         return SpeakerResolution(assignments: assignments, unresolved: []).apply(
             to: segments,
-            attendeeNames: Set(meeting.attendees.map(\.name)),
+            attendeeNames: Set(meeting.attendees.map(AttendeeDisplay.displayName)),
             eventNames: eventNames,
             userName: user.name,
             suppression: vocabulary.suppression,
@@ -4399,7 +4407,7 @@ public actor ProcessingPipeline {
 
         // Rule-2 candidates: resolved speaker names ∪ attendee names.
         var ownerCandidates = Set(segments.compactMap(\.speakerName))
-        ownerCandidates.formUnion(meeting.attendees.map(\.name))
+        ownerCandidates.formUnion(meeting.attendees.map(AttendeeDisplay.displayName))
 
         return NameSubstitution.Context(
             store: storeRows,

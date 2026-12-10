@@ -282,7 +282,7 @@ public enum NotesPromptBuilder {
         var metadata: [String] = []
         metadata.append("Title: \(request.meeting.title)")
         metadata.append("Date: \(Self.formatDate(request.meeting.startedAt))")
-        let attendeeNames = request.meeting.attendees.map(\.name)
+        let attendeeNames = request.meeting.attendees.map(AttendeeDisplay.displayName)
         if !attendeeNames.isEmpty {
             metadata.append("Attendees: \(attendeeNames.joined(separator: ", "))")
         }
